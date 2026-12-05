@@ -62,7 +62,7 @@ Copy-Item C:\DalloPay\installed\node_modules\dallopay-mcp\.env.example C:\DalloP
 
 ## 원격 클라이언트
 
-Railway에 도메인을 연결한 뒤 `https://YOUR-SERVICE.up.railway.app/mcp`를 등록한다. 인증 헤더는 `Authorization: Bearer <MCP_API_KEY>`다. 키 하나가 이 서버의 지갑·정책에 접근하므로 클라이언트는 같은 운영 주체의 신뢰된 에이전트로 제한한다.
+공식 호스팅 서버를 사용할 때는 `https://dallopay-mcp-production.up.railway.app/mcp`를 등록한다. 별도로 배포한 서버에는 그 서버의 도메인과 키를 함께 사용한다. 인증 헤더는 `Authorization: Bearer <MCP_API_KEY>`다. 키 하나가 이 서버의 지갑·정책에 접근하므로 클라이언트는 같은 운영 주체의 신뢰된 에이전트로 제한한다.
 
 Cursor의 Streamable HTTP 설정 예시다. 클라이언트 프로세스 환경에서 `MCP_API_KEY`를 읽는다. 다른 클라이언트에서는 해당 앱의 비밀값 입력 또는 헤더 설정을 사용한다.
 
@@ -70,7 +70,7 @@ Cursor의 Streamable HTTP 설정 예시다. 클라이언트 프로세스 환경�
 {
   "mcpServers": {
     "dallopay": {
-      "url": "https://YOUR-SERVICE.up.railway.app/mcp",
+      "url": "https://dallopay-mcp-production.up.railway.app/mcp",
       "headers": { "Authorization": "Bearer ${env:MCP_API_KEY}" }
     }
   }
@@ -83,7 +83,7 @@ OpenAI Responses API에는 아래 항목을 요청의 `tools` 배열에 넣는�
 {
   "type": "mcp",
   "server_label": "dallopay",
-  "server_url": "https://YOUR-SERVICE.up.railway.app/mcp",
+  "server_url": "https://dallopay-mcp-production.up.railway.app/mcp",
   "headers": { "Authorization": "Bearer <SERVER_SIDE_MCP_API_KEY>" },
   "allowed_tools": ["get_supported_chains_and_tokens", "get_balance", "get_payment_receipt"],
   "require_approval": "always"
