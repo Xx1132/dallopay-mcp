@@ -28,6 +28,8 @@ function setup(t) {
   const backend = {
     verify: async () => {},
     simulate: async () => {},
+    // v0.2: the ledger reserves the nonce before signing; the stub chain has nothing pending.
+    pendingNonce: async () => 0,
     sign: async () => {
       const n = nonce++,
         raw = "0x" + n.toString(16).padStart(4, "0");

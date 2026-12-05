@@ -6,12 +6,14 @@ import {
   erc20Abi,
   encodeFunctionData,
   decodeEventLog,
+  formatEther,
   keccak256,
   TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   type Address,
   type Hex,
   type Log,
+  type LocalAccount,
 } from "viem";
 import { assets, deny, type AssetId, type Config } from "./config.js";
 import { hasTransfer } from "./transfer-evidence.js";
@@ -46,7 +48,15 @@ export function transfers(logs: Log[], contract: Address) {
     }
   });
 }
-export function connectChain(config: Config, id: AssetId) {
+export const transferData = (to: Address, amount: bigint) =>
+  encodeFunctionData({
+    abi: erc20Abi,
+    functionName: "transfer",
+    args: [to, amount],
+  });
+export type Expected = { sender: Address; recipient: Address; amount: bigint };
+export type Chain = ReturnType<typeof connectChain>;
+export function connectChain(config: Pick<Config, "rpc">, id: AssetId) {
   const asset = assets[id];
   const url = config.rpc.get(id);
   if (!url)
@@ -86,39 +96,72 @@ export function connectChain(config: Config, id: AssetId) {
           "Token transfer simulation returned false.",
         );
     },
-    async sign(to: Address, amount: bigint) {
-      if (!config.account)
-        return deny("NO_SIGNER", "No signing wallet configured.");
-      const wallet = createWalletClient({
-        chain,
-        transport,
-        account: config.account,
+    /** Upper-bound network fee in native ETH; the token amount is unaffected. */
+    async estimateFee(from: Address, to: Address, amount: bigint) {
+      const [gas, fees] = await Promise.all([
+        client.estimateContractGas({
+          account: from,
+          address: asset.contract,
+          abi: erc20Abi,
+          functionName: "transfer",
+          args: [to, amount],
+        }),
+        client.estimateFeesPerGas(),
+      ]);
+      const perGas = fees.maxFeePerGas ?? fees.gasPrice ?? 0n;
+      return {
+        gas: gas.toString(),
+        max_fee_per_gas_wei: perGas.toString(),
+        max_fee_eth: formatEther(gas * perGas),
+      };
+    },
+    async pendingNonce(owner: Address) {
+      return client.getTransactionCount({ address: owner, blockTag: "pending" });
+    },
+    async finalizedNonce(owner: Address) {
+      return client.getTransactionCount({
+        address: owner,
+        blockTag: "finalized",
       });
-      const data = encodeFunctionData({
-        abi: erc20Abi,
-        functionName: "transfer",
-        args: [to, amount],
-      });
+    },
+    /** Signs an ERC-20 transfer at a nonce the ledger already reserved. */
+    async sign(
+      account: LocalAccount,
+      to: Address,
+      amount: bigint,
+      nonce: number,
+    ) {
+      const wallet = createWalletClient({ chain, transport, account });
       const request = await wallet.prepareTransactionRequest({
         to: asset.contract,
-        data,
+        data: transferData(to, amount),
         value: 0n,
+        nonce,
       });
+      if (request.nonce !== nonce) deny("NONCE_MISMATCH", "Nonce changed.");
       const raw = await wallet.signTransaction(request);
-      return { nonce: request.nonce, raw, hash: keccak256(raw) };
+      return { nonce, raw, hash: keccak256(raw) };
     },
     async broadcast(raw: Hex) {
       return client.sendRawTransaction({ serializedTransaction: raw });
     },
-    async receipt(
-      hash: Hex,
-      expected?: { sender: Address; recipient: Address; amount: bigint },
-    ) {
+    /** A visible transaction (pending or mined), or undefined. */
+    async transaction(hash: Hex) {
+      try {
+        const t = await client.getTransaction({ hash });
+        return { from: t.from, to: t.to, input: t.input, nonce: t.nonce };
+      } catch (e) {
+        if (e instanceof TransactionNotFoundError) return undefined;
+        throw e;
+      }
+    },
+    async receipt(hash: Hex, expected?: Expected) {
       try {
         const receipt = await client.getTransactionReceipt({ hash });
         const block = await client.getBlock({
           blockNumber: receipt.blockNumber,
         });
+        // The receipt's block was replaced: the transaction is not settled here.
         if (block.hash !== receipt.blockHash)
           return { status: "pending" as const };
         const latestFinal = await client.getBlock({ blockTag: "finalized" });

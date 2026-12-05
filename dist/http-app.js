@@ -1,39 +1,85 @@
 import express from "express";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { makeServer } from "./server.js";
-const digest = (s) => createHash("sha256").update(s).digest();
-export function httpApp(pay, key, origin) {
-    if (!key || key.trim() !== key || /\s/.test(key) || key.length < 32)
-        throw Error("Set MCP_API_KEY to at least 32 non-whitespace characters.");
-    const secret = digest("Bearer " + key);
+import { authenticate, challenge, introspector, Limiter, } from "./auth.js";
+import { ACCOUNT_SCOPE, MCP_SCOPES, toolScope } from "./principal.js";
+import { accountRouter, walletRouter } from "./account-api.js";
+import { Sealer, log } from "./secrets.js";
+function base(o) {
     const app = express();
     app.disable("x-powered-by");
+    if (o.hosted?.trustProxy)
+        app.set("trust proxy", 1);
+    app.use((req, res, next) => {
+        res.set({
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        });
+        next();
+    });
     app.get("/healthz", (_req, res) => {
         res.json({ ok: true });
     });
-    app.use("/mcp", (req, res, next) => {
-        res.set("Cache-Control", "no-store");
-        if (!timingSafeEqual(digest(req.get("authorization") || ""), secret)) {
-            res
-                .set("WWW-Authenticate", 'Bearer realm="dallopay-mcp"')
-                .sendStatus(401);
-            return;
-        }
-        if (req.get("origin") !== undefined &&
-            (!origin || req.get("origin") !== origin)) {
+    // DNS rebinding: answer only for the configured host names.
+    if (o.allowedHosts?.length)
+        app.use((req, res, next) => {
+            if (!o.allowedHosts.includes(req.get("host") || "")) {
+                res.sendStatus(421);
+                return;
+            }
+            next();
+        });
+    return app;
+}
+function originCheck(allowed) {
+    return (req, res, next) => {
+        const origin = req.get("origin");
+        if (origin !== undefined && !allowed.includes(origin)) {
             res.sendStatus(403);
             return;
         }
         next();
-    });
-    app.post("/mcp", express.json({ limit: "64kb" }), async (req, res) => {
-        const server = makeServer(pay);
+    };
+}
+/**
+ * For a step-up capable OAuth client, a call that needs a permission the token
+ * lacks gets HTTP 403 insufficient_scope instead of a tool error.
+ */
+function missingScope(p, body) {
+    if (p.kind !== "user")
+        return undefined;
+    for (const m of Array.isArray(body) ? body : [body]) {
+        if (m?.method !== "tools/call")
+            continue;
+        const s = toolScope(String(m.params?.name), m.params?.arguments);
+        if (s && !p.scopes.has(s))
+            return s;
+    }
+    return undefined;
+}
+function mcpHandler(pay, resolve, limiter, metadataUrl) {
+    return async (req, res) => {
+        const p = await resolve(req);
+        if (!p)
+            return; // resolve answered
+        const missing = missingScope(p, req.body);
+        if (missing) {
+            const scope = [...new Set([...p.scopes, missing])].join(" ");
+            challenge(res, { ok: false, status: 403, error: "insufficient_scope", scope }, metadataUrl);
+            return;
+        }
+        if (!limiter.allow("t:" + p.tenant) || !limiter.enter(p.tenant)) {
+            res.status(429).set("Retry-After", "10").json({ error: "rate_limited" });
+            return;
+        }
+        const server = makeServer(pay, p);
         const transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: undefined,
             enableJsonResponse: true,
         });
         res.on("close", () => {
+            limiter.leave(p.tenant);
             void server.close().catch(() => { });
         });
         try {
@@ -46,14 +92,132 @@ export function httpApp(pay, key, origin) {
             else
                 res.end();
         }
-    });
-    app.all("/mcp", (_req, res) => {
-        res.set("Allow", "POST").sendStatus(405);
-    });
+    };
+}
+function finish(app) {
     app.use(((err, _req, res, _next) => {
-        res
-            .status(err?.status === 413 ? 413 : 400)
-            .json({ error: "Invalid request" });
+        res.status(err?.status === 413 ? 413 : 400).json({ error: "Invalid request" });
     }));
     return app;
+}
+/**
+ * v0.1 single-operator mode: one bearer key, the operator's own wallet and
+ * policy. The key reaches operator data only; there is no other account here.
+ */
+export function httpApp(pay, key, origin) {
+    if (!key || key.trim() !== key || /\s/.test(key) || key.length < 32)
+        throw Error("Set MCP_API_KEY to at least 32 non-whitespace characters.");
+    const o = { legacyKey: key, legacyOnMcp: true, allowedOrigins: origin ? [origin] : [] };
+    const app = base(o);
+    const limiter = new Limiter(600, 8);
+    const resolve = async (req, res) => {
+        const a = await authenticate(req, { resource: "", ledger: pay.ledger, legacyKey: key });
+        if (!a.ok) {
+            res.set("WWW-Authenticate", 'Bearer realm="dallopay-mcp"').sendStatus(401);
+            return undefined;
+        }
+        return a.principal;
+    };
+    app.use("/mcp", originCheck(o.allowedOrigins));
+    app.post("/mcp", express.json({ limit: "64kb" }), (req, res) => mcpHandler(pay, (q) => resolve(q, res), limiter)(req, res));
+    app.all("/mcp", async (req, res) => {
+        if (await resolve(req, res))
+            res.set("Allow", "POST").sendStatus(405);
+    });
+    return finish(app);
+}
+/**
+ * Multi-account hosted mode (OAuth 2.1 resource server). /mcp accepts tokens
+ * the configured authorization server issued for this exact resource, and
+ * agent credentials an account owner issued. The legacy key, when kept, only
+ * reaches the operator account and lives on /mcp/legacy.
+ */
+export function hostedApp(pay, h, verify = introspector(h), limits = { ip: 120, account: 240, concurrent: 4 }) {
+    const o = { hosted: h, verify, allowedOrigins: h.allowedOrigins, allowedHosts: h.allowedHosts };
+    const app = base(o);
+    const ipLimit = new Limiter(limits.ip);
+    const limiter = new Limiter(limits.account, limits.concurrent);
+    const sealer = h.secretsKey ? new Sealer(h.secretsKey) : undefined;
+    const mcpMeta = h.origin + "/.well-known/oauth-protected-resource/mcp";
+    const accountMeta = h.origin + "/.well-known/oauth-protected-resource/account";
+    const prm = (resource, scopes) => ({
+        resource,
+        authorization_servers: [h.issuer],
+        scopes_supported: scopes,
+        bearer_methods_supported: ["header"],
+        resource_name: "DalloPay MCP",
+        resource_documentation: "https://github.com/Xx1132/dallopay-mcp#readme",
+    });
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"])
+        app.get(path, (_q, res) => {
+            res.json(prm(h.resource, MCP_SCOPES));
+        });
+    app.get("/.well-known/oauth-protected-resource/account", (_q, res) => {
+        res.json(prm(h.accountResource, [ACCOUNT_SCOPE]));
+    });
+    const ipGate = (req, res, next) => {
+        if (!ipLimit.allow("ip:" + (req.ip || "?"))) {
+            res.status(429).set("Retry-After", "30").json({ error: "rate_limited" });
+            return;
+        }
+        next();
+    };
+    const resolver = (resource, meta, legacyKey, account = false) => async (req, res) => {
+        const a = await authenticate(req, {
+            resource,
+            issuer: h.issuer,
+            verify,
+            ledger: pay.ledger,
+            legacyKey,
+            account,
+        });
+        if (!a.ok) {
+            log("auth_refused", { path: req.path, status: a.status, error: a.error });
+            challenge(res, a, meta, account ? ACCOUNT_SCOPE : undefined);
+            return undefined;
+        }
+        return a.principal;
+    };
+    const mcpResolve = resolver(h.resource, mcpMeta, h.legacyOnMcp ? h.legacyKey : undefined);
+    app.use(["/mcp", "/account", "/approvals", "/link"], ipGate);
+    app.use("/mcp", originCheck(h.allowedOrigins));
+    if (h.legacyKey) {
+        const legacy = resolver(h.resource, mcpMeta, h.legacyKey);
+        const onlyOperator = async (req, res) => {
+            const p = await legacy(req, res);
+            if (p && p.kind !== "operator") {
+                res.status(403).json({ error: "legacy_endpoint_is_operator_only" });
+                return undefined;
+            }
+            return p;
+        };
+        app.post("/mcp/legacy", express.json({ limit: "64kb" }), (req, res) => mcpHandler(pay, (q) => onlyOperator(q, res), limiter)(req, res));
+        app.all("/mcp/legacy", (_q, res) => {
+            res.set("Allow", "POST").sendStatus(405);
+        });
+    }
+    app.post("/mcp", express.json({ limit: "64kb" }), (req, res) => mcpHandler(pay, (q) => mcpResolve(q, res), limiter, mcpMeta)(req, res));
+    app.all("/mcp", async (req, res) => {
+        if (await mcpResolve(req, res))
+            res.set("Allow", "POST").sendStatus(405);
+    });
+    const accountResolve = resolver(h.accountResource, accountMeta, undefined, true);
+    const accountAuth = async (req, res, next) => {
+        const p = await accountResolve(req, res);
+        if (!p)
+            return;
+        if (p.kind !== "user" || !p.scopes.has(ACCOUNT_SCOPE)) {
+            res.status(403).json({ error: "insufficient_scope" });
+            return;
+        }
+        if (!limiter.allow("t:" + p.tenant)) {
+            res.status(429).json({ error: "rate_limited" });
+            return;
+        }
+        req.principal = p;
+        next();
+    };
+    app.use("/account", originCheck(h.allowedOrigins), accountRouter(pay, h, sealer, accountAuth));
+    app.use(walletRouter(pay, h));
+    return finish(app);
 }
