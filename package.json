@@ -4,11 +4,12 @@
   "description": "DalloPay merchant checkout and policy-controlled stablecoin payments over MCP, for one operator or many accounts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "compile": "tsc",
+    "test": "npm run compile && node --test --test-concurrency=1 test/*.test.mjs",
     "smoke:pack": "node scripts/smoke-pack.mjs",
-    "staging": "npm run build && node scripts/staging.mjs",
-    "prepack": "npm run build",
+    "smoke:npx": "node scripts/smoke-npx.mjs",
+    "staging": "npm run compile && node scripts/staging.mjs",
+    "prepublishOnly": "npm run compile",
     "start": "node dist/stdio.js",
     "start:http": "node dist/http.js",
     "reconcile": "node dist/reconcile.js"
