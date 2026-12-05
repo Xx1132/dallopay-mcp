@@ -2,6 +2,10 @@
 
 달로페이 가맹점 결제 링크를 만들고 지정한 에이전트 지갑에서 스테이블코인을 보낸다. Claude Desktop, Cursor, Windsurf 등 로컬 클라이언트는 stdio로, 원격 클라이언트는 Bearer 인증을 사용하는 Streamable HTTP `POST /mcp`로 접속한다. Node.js 24.12 이상이 필요하다. 두 진입점은 동일한 툴·서명·정책·원장을 사용한다.
 
+## GitHub에서 바로 실행
+
+`npx -y github:Xx1132/dallopay-mcp`는 공개 저장소에 포함된 빌드로 stdio 서버를 시작한다. 재현 가능한 설치에는 저장소 주소 뒤에 `#커밋SHA`를 붙인다. npm 레지스트리에서 설치하는 패키지 이름은 `dallopay-mcp`다.
+
 ## Windows에서 바로 연결
 
 소스 ZIP을 `C:\DalloPay\dallopay-mcp`에 풀고 PowerShell에서 실행한다.
