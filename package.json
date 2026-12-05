@@ -35,7 +35,8 @@
   "bin": {
     "dallopay-mcp": "dist/stdio.js",
     "dallopay-mcp-http": "dist/http.js",
-    "dallopay-mcp-reconcile": "dist/reconcile.js"
+    "dallopay-mcp-reconcile": "dist/reconcile.js",
+    "dallopay-mcp-account": "dist/account-cli.js"
   },
   "files": [
     "dist",

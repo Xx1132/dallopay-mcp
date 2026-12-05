@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -29,7 +30,17 @@ try {
   assert.deepEqual(names, ["create_payment_link", "get_balance", "get_payment_receipt", "get_supported_chains_and_tokens", "send_payment"]);
   const r = await c.callTool({ name: "get_supported_chains_and_tokens", arguments: {} });
   assert.equal(JSON.parse(r.content[0].text).length, 2);
-  console.log(JSON.stringify({ ok: true, spec, tools: names.length, seconds: Math.round((Date.now() - started) / 1000) }));
+  // The account owner's tool from the same commit, as the README runs it.
+  const npx = ["npx", "-y", "-p", spec, "dallopay-mcp-account", "--help"];
+  const help = spawnSync(win ? "cmd.exe" : "npx", win ? ["/d", "/c", ...npx] : npx.slice(1), {
+    cwd: dir,
+    env: { ...process.env, npm_config_cache: join(dir, "cache") },
+    encoding: "utf8",
+    timeout: 240000,
+  });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /agent-revoke/);
+  console.log(JSON.stringify({ ok: true, spec, tools: names.length, account_cli: true, seconds: Math.round((Date.now() - started) / 1000) }));
 } finally {
   await c.close().catch(() => {});
   try {
