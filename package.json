@@ -1,0 +1,52 @@
+{
+  "name": "dallopay-mcp",
+  "version": "0.1.0",
+  "description": "DalloPay merchant checkout and policy-controlled stablecoin payments over MCP",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "start": "node dist/stdio.js",
+    "start:http": "node dist/http.js"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "express": "5.3.0",
+    "viem": "2.58.10",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.4",
+    "solc": "0.8.35",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "bin": {
+    "dallopay-mcp": "dist/stdio.js",
+    "dallopay-mcp-http": "dist/http.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    ".env.example"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Xx1132/dallopay-mcp.git"
+  },
+  "homepage": "https://github.com/Xx1132/dallopay-mcp",
+  "bugs": {
+    "url": "https://github.com/Xx1132/dallopay-mcp/issues"
+  }
+}
