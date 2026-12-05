@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+# Read-only: this workflow builds and tests. It cannot publish, deploy or write to the repository.
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      # @foundry-rs/anvil's postinstall uses POSIX env syntax that cmd.exe rejects;
+      # its binaries come from optional dependencies, so lifecycle scripts are not needed.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: node scripts/smoke-pack.mjs
+      - name: committed dist matches the source
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- dist
+      - run: npm audit --audit-level=high

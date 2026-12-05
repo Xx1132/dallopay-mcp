@@ -1,196 +1,175 @@
 # DalloPay MCP
 
-달로페이 가맹점 결제 링크를 만들고 지정한 에이전트 지갑에서 스테이블코인을 보낸다. Claude Desktop, Cursor, Windsurf 등 로컬 클라이언트는 stdio로, 원격 클라이언트는 Bearer 인증을 사용하는 Streamable HTTP `POST /mcp`로 접속한다. Node.js 24.12 이상이 필요하다. 두 진입점은 동일한 툴·서명·정책·원장을 사용한다.
+달로페이 가맹점 결제 링크를 만들고, 정책 안에서 스테이블코인을 보내고, 잔액과 영수증을 읽는 MCP 서버입니다. 버전 0.2.0. [English](README.en.md)
 
-## GitHub에서 바로 실행
+> **지금 상태 (2026-12-05)**
+> - npm 레지스트리에는 아직 공개되지 않았습니다. 아래 명령은 GitHub의 고정 커밋을 씁니다(Windows에서 검증한 커밋 `7ff1b53377f17f39de121b8536df45a57d22d697`).
+> - `https://dallopay-mcp-production.up.railway.app/mcp`는 아직 v0.1(운영자 한 명, 공유 키)입니다. 여러 계정 모드는 이 저장소에 구현되어 있고, 운영 서버 전환은 달로페이 인증 서버 연동 뒤 별도 릴리스입니다. 그 전까지 2·3번 길은 `npm run staging`(내 PC의 시험 체인)에서 그대로 해 볼 수 있습니다.
+> - 서버가 관리하는 지갑은 테스트넷 전용입니다. 메인넷 송금은 내 지갑이 직접 서명할 때만 됩니다.
 
-`npx -y github:Xx1132/dallopay-mcp`는 공개 저장소에 포함된 빌드로 stdio 서버를 시작한다. 재현 가능한 설치에는 저장소 주소 뒤에 `#커밋SHA`를 붙인다. npm 레지스트리에서 설치하는 패키지 이름은 `dallopay-mcp`다.
+## 어떻게 연결할까요?
 
-## Windows에서 바로 연결
-
-소스 ZIP을 `C:\DalloPay\dallopay-mcp`에 풀고 PowerShell에서 실행한다.
-
-```powershell
-cd C:\DalloPay\dallopay-mcp
-npm ci
-npm run build
-Copy-Item .env.example .env
-```
-
-Claude Desktop 설정 파일의 기본 위치는 `%APPDATA%\Claude\claude_desktop_config.json`이다. Cursor는 MCP 설정 또는 프로젝트의 `.cursor/mcp.json`, Windsurf는 MCP 설정의 원본 JSON 편집 화면을 연다. 다음 블록은 세 클라이언트가 지원하는 stdio 형식이다. 기존 설정에서는 `mcpServers` 아래에 `dallopay` 항목을 합친다. 설치 경로가 다르면 두 절대 경로를 함께 바꾼다.
-
-```json
-{
-  "mcpServers": {
-    "dallopay": {
-      "command": "node",
-      "args": ["C:\\DalloPay\\dallopay-mcp\\dist\\stdio.js"],
-      "env": { "DALLOPAY_ENV_FILE": "C:\\DalloPay\\dallopay-mcp\\.env" }
-    }
-  }
-}
-```
-
-재시작 후 `get_supported_chains_and_tokens`를 호출한다. 비어 있는 환경 파일로도 툴 검색이 가능하다. 나머지 기능에 필요한 값은 아래 표에 있다. GUI가 Node를 찾지 못하면 `command`에 `C:\\Program Files\\nodejs\\node.exe`를 지정한다.
-
-### npm 공개 후 사용할 stdio 설정
-
-macOS/Linux와 `npx`를 직접 실행할 수 있는 일반 MCP 클라이언트의 예시다. 경로를 실제 환경 파일로 바꾼다. Windows에서 npm 배포본을 실행할 때는 `command`를 `cmd.exe`, `args`를 `["/d","/c","npx","-y","dallopay-mcp@0.1.0"]`로 지정한다.
-
-```json
-{
-  "mcpServers": {
-    "dallopay": {
-      "command": "npx",
-      "args": ["-y", "dallopay-mcp@0.1.0"],
-      "env": { "DALLOPAY_ENV_FILE": "/absolute/path/dallopay.env" }
-    }
-  }
-}
-```
-
-### 배포 전 npm 패키지로 연결
-
-소스 빌드 없이 제공된 TGZ를 사용할 수도 있다. Windows에서 파일을 다운로드한 디렉터리의 PowerShell에서 실행한다.
-
-```powershell
-npm install --prefix C:\DalloPay\installed .\dallopay-mcp-0.1.0.tgz
-Copy-Item C:\DalloPay\installed\node_modules\dallopay-mcp\.env.example C:\DalloPay\installed\dallopay.env
-```
-
-위 stdio 설정의 `command`는 `node`, `args`의 파일 경로는 `C:\DalloPay\installed\node_modules\dallopay-mcp\dist\stdio.js`, 환경 파일은 `C:\DalloPay\installed\dallopay.env`로 지정한다. JSON 문자열에 넣을 때에는 역슬래시를 두 번 쓴다.
-
-## 원격 클라이언트
-
-공식 호스팅 서버를 사용할 때는 `https://dallopay-mcp-production.up.railway.app/mcp`를 등록한다. 별도로 배포한 서버에는 그 서버의 도메인과 키를 함께 사용한다. 인증 헤더는 `Authorization: Bearer <MCP_API_KEY>`다. 키 하나가 이 서버의 지갑·정책에 접근하므로 클라이언트는 같은 운영 주체의 신뢰된 에이전트로 제한한다.
-
-Cursor의 Streamable HTTP 설정 예시다. 클라이언트 프로세스 환경에서 `MCP_API_KEY`를 읽는다. 다른 클라이언트에서는 해당 앱의 비밀값 입력 또는 헤더 설정을 사용한다.
-
-```json
-{
-  "mcpServers": {
-    "dallopay": {
-      "url": "https://dallopay-mcp-production.up.railway.app/mcp",
-      "headers": { "Authorization": "Bearer ${env:MCP_API_KEY}" }
-    }
-  }
-}
-```
-
-OpenAI Responses API에는 아래 항목을 요청의 `tools` 배열에 넣는다. 호출하는 애플리케이션에서 `headers.Authorization`을 `"Bearer " + process.env.MCP_API_KEY`로 채운다. JSON 안의 자리표시자는 자동 치환되지 않는다. 첫 시험에는 조회 툴만 노출하며, 송금 권한이 필요한 에이전트에서만 `send_payment`를 목록에 추가한다.
-
-```json
-{
-  "type": "mcp",
-  "server_label": "dallopay",
-  "server_url": "https://dallopay-mcp-production.up.railway.app/mcp",
-  "headers": { "Authorization": "Bearer <SERVER_SIDE_MCP_API_KEY>" },
-  "allowed_tools": ["get_supported_chains_and_tokens", "get_balance", "get_payment_receipt"],
-  "require_approval": "always"
-}
-```
-
-일반 SDK 클라이언트에서는 stdio 또는 `StreamableHTTPClientTransport(url, {requestInit:{headers:{Authorization: bearer}}})`를 사용한다. HTTP는 stateless JSON 응답을 사용한다. SDK가 요청에 `Accept: application/json, text/event-stream`을 설정한다. OAuth 자동 등록 전용 클라이언트에는 Bearer 헤더를 넣을 수 있는 어댑터가 필요하다.
-
-## 지원 자산과 툴
-
-| asset | 체인 | 토큰 계약 | 소수점 |
+| | [1. 내 PC에서 실행](#1-내-pc에서-실행) | [2. 호스팅 서버에 내 계정 연결](#2-호스팅-서버에-내-계정-연결) | [3. 내 가맹점에 무인 에이전트 연결](#3-내-가맹점에-무인-에이전트-연결) |
 |---|---|---|---|
-| `base:usdc` | Base 메인넷 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | 6 |
-| `base-sepolia-tusdt` | Base Sepolia 84532 | `0xeabe91b8f305f4ebf01565d0c09350eaecb6df8a` | 6 |
+| 누구에게 | 내 지갑 하나를 내 PC의 Claude·Cursor에서 쓰는 사람 | 공유 서버에 내 계정으로 로그인하는 개인·가맹점 | 사람 없이 도는 에이전트(봇, 백엔드) |
+| 연결 | stdio (`npx`) | Streamable HTTP + 브라우저 로그인(OAuth) | Streamable HTTP + 에이전트 자격증명(`dpa_…`) |
+| 키는 어디에 | 내 PC의 환경 파일 | 내 지갑 앱(서버는 키를 받지 않음) | 테스트넷: 서버가 계정별로 봉인 / 메인넷: 불가 |
+| 송금 승인 | 환경 파일의 한도·허용 목록 | 결제마다 내 지갑 서명 | 소유자가 정한 한도 안에서 위임 |
+| 끊는 법 | 설정에서 항목 삭제 | 클라이언트 연결 해제, `sends-pause` | `agent-revoke` → 다음 호출부터 401 |
 
-| 툴 | 입력 | 결과 |
-|---|---|---|
-| `get_supported_chains_and_tokens` | `{}` | 각 자산의 체인·계약, RPC 설정, 송금·가맹점 설정 여부 |
-| `get_balance` | `asset`, 선택적 `address` | 지정 지갑 또는 서버 지갑의 토큰 잔액과 최소 단위 금액 |
-| `create_payment_link` | `asset`, `amount`, `external_reference` | 달로페이 가맹점 API가 발급한 `checkout_url` |
-| `send_payment` | `asset`, `recipient`, `amount`, 선택적 `dry_run`, 실송금 시 `idempotency_key` | 시뮬레이션 결과 또는 서명된 거래 해시와 제출 상태 |
-| `get_payment_receipt` | `asset`, `transaction_hash` | 발견 상태, 확정 여부, 블록, 해당 토큰의 송신·수신자와 이체액 |
+**MCP 서버에 연결하기 vs LLM API에 MCP 클라이언트 붙이기.** 1·2번은 Claude Desktop·Cursor 같은 *앱*이 MCP 서버에 연결하는 방식이라 로그인과 승인 화면을 사람이 봅니다. 3번은 OpenAI Responses API나 내 백엔드가 서버를 부르는 방식이라 화면 앞에 사람이 없으므로, 소유자가 미리 정한 권한·한도·만료가 있는 에이전트 자격증명만 씁니다. 모델의 답, 도구 인자(`isApproved` 같은 것), 클라이언트의 확인 창은 어느 쪽에서도 송금 승인이 아닙니다.
 
-금액은 `"1.25"`처럼 문자열로 보내며 최대 소수점 여섯 자리까지 받는다. 두 종류의 요청 키는 첫 글자가 영숫자이고 전체 길이 16~64자인 영숫자·하이픈·밑줄 문자열이다. 새 주문마다 UUID 하나를 생성해 보관하고, 재시도에는 같은 키를 쓴다.
+## 1. 내 PC에서 실행
 
-시뮬레이션 요청 예시다. 수신 주소를 실제 허용 목록에 있는 주소로 교체한다.
+Node.js 24.12 이상이 필요합니다. 빈 환경 파일로도 툴 목록과 첫 호출이 됩니다.
+
+**Windows** — Claude Desktop(`%APPDATA%\Claude\claude_desktop_config.json`)과 Cursor(`%USERPROFILE%\.cursor\mcp.json` 또는 프로젝트의 `.cursor\mcp.json`)에 같은 블록을 넣습니다. 환경 파일 경로만 바꾸세요. 이미 `mcpServers`가 있으면 그 안에 `dallopay` 항목만 합칩니다.
 
 ```json
 {
-  "asset": "base-sepolia-tusdt",
-  "recipient": "<ALLOWED_EVM_ADDRESS>",
-  "amount": "1.25",
-  "dry_run": true
+  "mcpServers": {
+    "dallopay": {
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "npx", "-y", "github:Xx1132/dallopay-mcp#7ff1b53377f17f39de121b8536df45a57d22d697"],
+      "env": { "DALLOPAY_ENV_FILE": "C:\\DalloPay\\dallopay.env" }
+    }
+  }
 }
 ```
 
-`dry_run`을 생략해도 정책 검사와 실제 RPC `eth_call` 시뮬레이션까지만 실행한다. 송금하려면 서버가 실송금을 허용해야 하며 호출에 `dry_run: false`와 요청 키가 모두 있어야 한다. 네트워크 수수료는 서명 지갑의 ETH로 낸다. 이 서버의 지갑은 운영자가 지정한 EOA다. 달로페이 로그인 사용자의 CDP 스마트계정이나 외부 연결 지갑의 서명 권한을 상속하지 않는다.
+**macOS·Linux**는 `"command": "npx"`, `"args": ["-y", "github:Xx1132/dallopay-mcp#7ff1b53377f17f39de121b8536df45a57d22d697"]`입니다. 첫 실행은 내려받기 때문에 40초쯤 걸립니다(이 저장소의 Windows PC, 빈 npm 캐시에서 42~48초).
 
-## 환경변수
+환경 파일은 [.env.example](.env.example)을 복사해 만듭니다. 잔액만 읽으려면 `BASE_SEPOLIA_RPC_URL`(또는 `BASE_RPC_URL`)만, 미리보기까지는 `WALLET_ADDRESS`·한도·`ALLOWED_RECIPIENTS`를, 실제 송금까지는 `PRIVATE_KEY`와 `ENABLE_LIVE_SEND=true`를 더합니다. 키는 이 파일에만 두고 채팅이나 도구 인자에 넣지 마세요. 변수 표는 [docs/operations.md](docs/operations.md#환경-변수).
 
-로컬에서는 MCP 클라이언트 환경에 `DALLOPAY_ENV_FILE`로 환경 파일의 절대 경로를 전달한다. 배포 환경에서는 서비스 변수를 직접 설정한다. API 키·서명키·RPC 주소를 에이전트 프롬프트나 프로젝트에 커밋하지 않는다.
+**첫 호출** — 앱을 다시 시작하고 "DalloPay에서 지원하는 체인과 토큰을 보여 줘"라고 하면 `get_supported_chains_and_tokens`가 불립니다. 빈 환경 파일에서의 실제 응답:
 
-| 변수 | 설정 |
-|---|---|
-| `BASE_RPC_URL`, `BASE_SEPOLIA_RPC_URL` | 사용할 체인의 HTTPS RPC. 로컬 테스트의 loopback HTTP도 허용한다. 매 작업에서 체인 ID를 확인하며 영수증에는 `finalized` 블록 지원이 필요하다. |
-| `WALLET_ADDRESS` | 기본 잔액 조회와 서명 없는 시뮬레이션의 송신 주소. 서명키도 지정하면 두 주소가 일치해야 한다. |
-| `PRIVATE_KEY` | 송금 전용 EVM 운영 지갑의 0x 형식 개인키. RPC 기반 읽기와 모의 실행은 지갑 주소만으로 가능하다. |
-| `ENABLE_LIVE_SEND` | 기본값 `false`. 실제 브로드캐스트를 허용할 때만 `true`. 테스트넷 전용 운용 시 Base 메인넷 RPC는 비워 둔다. |
-| `MAX_TX_AMOUNT_USD`, `DAILY_LIMIT_USD` | 1회·UTC 일일 송금 한도. 예시 파일은 각각 5, 20. 생략한 한도는 0이며 실송금 활성화에는 양수가 필요하다. |
-| `ALLOWED_RECIPIENTS` | 쉼표로 구분한 허용 EVM 주소. 빈 목록은 모든 송금과 송금 시뮬레이션을 거절한다. |
-| `LEDGER_PATH` | 영구 SQLite 파일 절대 경로. 기본값은 사용자 홈의 `.dallopay-mcp/ledger.sqlite`. 같은 지갑을 쓰는 stdio 인스턴스는 같은 파일을 사용한다. |
-| `DALLOPAY_API_KEY`, `DALLOPAY_ORIGIN` | 가맹점 Secret API 키와 달로페이 API 오리진. 기본 오리진은 `https://dallopay.com`. |
-| `MERCHANT_ASSET` | 가맹점 키에 해당하는 `base-sepolia-tusdt`(기본값) 또는 `base:usdc`. 라이브 키·자산 활성화 상태는 가맹점 설정을 따른다. |
-| `CHECKOUT_SUCCESS_URL`, `CHECKOUT_CANCEL_URL` | 가맹점에서 허용한 성공·취소 복귀 URL. 에이전트가 요청별로 바꿀 수 없다. |
-| `MCP_API_KEY` | 원격 접속 필수 Bearer 키. 공백 없이 32자 이상. `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`로 생성한다. 가맹점 키와 별도로 보관한다. |
-| `MCP_ALLOWED_ORIGIN` | Origin 헤더를 보내는 클라이언트를 허용할 때 정확한 오리진 하나를 지정한다. 비어 있으면 Origin 없는 서버 간 호출만 받는다. |
-| `HOST`, `PORT` | 로컬 HTTP 기본값은 `127.0.0.1`, `3000`. 컨테이너는 모든 인터페이스에서 수신하고 Railway가 제공한 포트를 사용한다. |
-| `DALLOPAY_ENV_FILE` | 선택적 환경 파일. 프로세스 환경변수가 파일 값보다 우선한다. |
-
-### 한도와 재시도
-
-- 정책은 지원 스테이블코인 1개를 명목상 1 USD로 계산한다. 시세 변동·가스비는 한도에서 제외한다. 테스트넷 단위도 이 원장을 공유하면 같은 예산을 사용한다.
-- 실송금 전에 SQLite 트랜잭션에서 일일 한도를 재검사하고, 요청·수신자·금액·nonce·서명된 거래 해시를 묶어 저장한다. 동시 요청과 프로세스 재시작에도 이 기록을 공유한다. 두 컴퓨터에서 같은 서명키로 별도 원장을 운영하면 원장 간 한도는 합산되지 않는다. 여러 장소에서 접속할 때는 하나의 HTTP 서버를 사용한다.
-- 거절은 MCP `isError: true`와 JSON `code`, `message`로 반환한다. `RECIPIENT_DENIED`, `MAX_TX_AMOUNT_USD`, `DAILY_LIMIT_USD`, `IDEMPOTENCY_CONFLICT`를 구별할 수 있다.
-- `submitted`는 RPC가 거래를 접수한 상태다. 응답이 유실되면 `broadcast_unknown`과 거래 해시를 돌려준다. 영수증을 먼저 조회하고, 재시도가 필요하면 같은 키를 쓴다. 미확실한 요청은 원래 서명된 바이트로만 다시 제출한다.
-- 영수증 조회로 최종 블록을 확인할 때까지 예약 금액은 날짜가 바뀌어도 차감된다. 확정 성공은 블록의 UTC 날짜에 반영하고 확정 revert는 예약을 해제한다. `not_found`는 해당 RPC가 아직 거래를 관측하지 못했다는 뜻이다. 운영 클라이언트는 제출한 해시를 확정까지 조회해야 한다. 영구 미포함·교체 거래는 운영자가 nonce와 체인 기록을 대조해야 하며 자동으로 예약을 해제하지 않는다.
-- `transfer_detected`는 지정한 토큰 계약의 Transfer 이벤트를 발견한 상태다. 에이전트가 보낸 거래는 `matches_sent_payment`로 송신자·수신자·금액 일치 여부까지 확인한다. 상점 주문 이행에는 해당 주문의 결제 상태도 대조한다. 원장은 전송할 수 있는 서명 바이트를 보유하므로 서비스 계정만 읽을 수 있는 경로에 둔다.
-
-## Railway 배포
-
-가맹점 API는 기존 달로페이 서버를 그대로 호출한다. MCP 프로세스는 Node의 SQLite와 영구 볼륨을 사용하는 단일 Railway 서비스로 구성했다.
-
-1. 이 소스 디렉터리를 Railway 서비스의 루트로 지정한다. Railway는 동봉한 `Dockerfile`과 `railway.json`을 읽는다.
-2. 서비스에 영구 볼륨을 추가해 **`/data`** 에 마운트하고 복제본을 1개로 둔다. 컨테이너 기본값은 `LEDGER_PATH=/data/ledger.sqlite`다. 실송금 모드에서 마운트가 없으면 시작을 중단한다.
-3. Railway Variables에 위 표의 필요한 값을 설정한다. `MCP_API_KEY`를 반드시 지정하고, 최초 연결 시 `ENABLE_LIVE_SEND=false`를 유지한다. 볼륨 디렉터리의 소유권을 설정한 뒤 Node 프로세스는 `node` 사용자로 실행된다.
-4. 연결된 저장소를 배포하거나, 프로젝트와 서비스를 선택한 Railway CLI에서 `railway up`을 실행한다. Public Networking에서 HTTPS 도메인을 생성한다. 공개 상태 확인은 `GET /healthz`, 인증된 MCP 요청은 `POST /mcp`다. 헬스체크에는 비밀값이나 RPC 상태가 포함되지 않는다.
-
-로컬 컨테이너 실행 예시다. 환경 파일에 `MCP_API_KEY`를 먼저 설정한다.
-
-```sh
-docker build -t dallopay-mcp .
-docker run --rm --env-file .env -e HOST=0.0.0.0 -e PORT=3000 -e LEDGER_PATH=/data/ledger.sqlite -p 127.0.0.1:3000:3000 -v dallopay-data:/data dallopay-mcp
+```json
+[{"asset":"base:usdc","chain":"Base","chain_id":8453,"token":"USDC","contract":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","decimals":6,"testnet":false,"rpc_configured":false,"live_send_enabled":false,"merchant_checkout_enabled":false},
+ {"asset":"base-sepolia-tusdt","chain":"Base Sepolia","chain_id":84532,"token":"tUSDT","contract":"0xeabe91b8f305f4ebf01565d0c09350eaecb6df8a","decimals":6,"testnet":true,"rpc_configured":false,"live_send_enabled":false,"merchant_checkout_enabled":false}]
 ```
 
-## 검증과 npm 릴리스
+지갑 없이 `send_payment`를 부르면 `{"code":"NO_WALLET","message":"Configure a wallet to simulate or send."}`입니다. 이 모드는 툴 다섯 개(v0.1과 같은 이름·입력)만 보입니다.
 
-```sh
-npm ci
+**끊는 법** — 설정에서 `dallopay` 항목을 지우고 앱을 다시 시작합니다. 송금만 멈추려면 환경 파일에 `SENDS_PAUSED=true`(또는 `ENABLE_LIVE_SEND=false`), 키를 거두려면 `PRIVATE_KEY`를 지웁니다.
+
+## 2. 호스팅 서버에 내 계정 연결
+
+서버가 운영자 키를 나눠 주지 않습니다. 각자 브라우저에서 로그인하고, 토큰은 그 서버의 `/mcp` 전용으로 발급됩니다(OAuth 2.1, PKCE S256, RFC 8707 `resource`). 서버는 연결마다 계정을 확인하므로 다른 사람의 지갑·결제 요청·한도·가맹점 정보는 보이지도 바뀌지도 않습니다.
+
+**클라이언트 등록** (`<서버>`는 서버 운영자가 알려 주는 주소)
+
+- Claude Desktop·claude.ai: 설정 › 커넥터 › 사용자 지정 커넥터 추가 › URL `https://<서버>/mcp`. 추가하면 브라우저 로그인이 열립니다.
+- Cursor (`mcp.json`): `{"mcpServers":{"dallopay":{"url":"https://<서버>/mcp"}}}`. 처음 쓸 때 로그인 창이 열립니다.
+- Windsurf(지금은 Devin Desktop 문서): MCP 설정에 `{"mcpServers":{"dallopay":{"url":"https://<서버>/mcp"}}}`.
+- 일반 SDK: TypeScript `new StreamableHTTPClientTransport(new URL("https://<서버>/mcp"), { authProvider })`, Python `streamablehttp_client("https://<서버>/mcp", auth=...)`.
+
+토큰에 든 권한만 툴로 보입니다(`balance:read` → 잔액·영수증, `payments:simulate` → 미리보기, `payments:send` → 실제 송금 요청, `invoices:create` → 결제 링크). 더 큰 권한이 필요한 호출은 `403 insufficient_scope`로 다시 로그인을 요청합니다.
+
+**첫 호출** — `get_account`는 이 연결이 어느 계정인지, 권한, 지갑마다 종류와 서명 방식을 보여 줍니다. 처음에는 `"wallets": []`입니다. 주소를 주면 잔액은 바로 읽힙니다: `get_balance {"asset":"base-sepolia-tusdt","address":"0x…"}` → `{"asset":"base-sepolia-tusdt","address":"0x…","amount":"100","raw_amount":"100000000"}`.
+
+**내 지갑 연결과 한도** — 계정 관리는 MCP 툴이 아니라 소유자 전용 `/account` API입니다(에이전트가 자기 한도를 올리거나 수신자를 더할 수 없게). 관리 CLI가 브라우저 로그인 뒤 그 API를 부르고, 토큰은 그 프로세스 안에만 있습니다.
+
+```powershell
+$env:DALLOPAY_SERVER = "https://<서버>"
+$env:DALLOPAY_CLIENT_ID = "<서버 운영자가 알려 준 CLI 클라이언트 ID>"
+$cli = "github:Xx1132/dallopay-mcp#7ff1b53377f17f39de121b8536df45a57d22d697"
+npx -y -p $cli dallopay-mcp-account link-wallet 0x내지갑주소 --label "내 지갑" --approver
+```
+
+출력의 `link_url`을 지갑 확장 프로그램이 있는 브라우저에서 열고 메시지에 서명하면, 그 지갑이 내 계정의 `external` 지갑(그리고 결제 승인 지갑)이 됩니다. 주소만으로 서명 권한을 추정하지 않습니다: 서명으로 증명한 지갑만 송금에 쓰고, 그냥 등록한 주소(`watch-wallet`)는 읽기 전용입니다. 달로페이 웹의 내장 지갑(스마트 계정)도 여기서는 읽기 전용으로만 등록됩니다. 이어서 한도를 정합니다.
+
+```powershell
+npx -y -p $cli dallopay-mcp-account policy <wallet_id> --per-tx 5 --daily 20 --asset base-sepolia-tusdt --recipient 0x받는주소
+```
+
+**미리보기와 송금** — `send_payment`는 기본이 `dry_run: true`라 서명·전송·예산 사용 없이 네트워크, 토큰 계약, 보내는/받는 지갑, 정확한 금액, 예상 수수료(못 구하면 그 이유)를 보여 줍니다(3번의 실제 응답 참고). `dry_run: false`와 `idempotency_key`를 주면 `status: "awaiting_approval"`과 `approval_url`이 옵니다. 그 주소를 열면 서버의 신뢰 화면이 받는 주소·금액·네트워크·만료를 보여 주고, 내 지갑이 결제를 직접 보내거나(external 지갑) EIP-712 승인에 서명합니다(서버 관리 테스트넷 지갑). 승인은 계정·지갑·체인·토큰·정수 금액·받는 주소·만료·요청 ID에 묶여서, 승인 뒤 무엇이든 바뀌면 거절됩니다. 결과는 `get_payment_request`나 `get_payment_receipt`로 확인합니다.
+
+**끊는 법** — 클라이언트에서 커넥터를 지우거나 인증 서버의 연결된 앱 화면에서 해지합니다(다음 호출부터 401). 모든 송금을 즉시 멈추려면 `npx -y -p $cli dallopay-mcp-account sends-pause`, 다시 열려면 `sends-resume`.
+
+## 3. 내 가맹점에 무인 에이전트 연결
+
+소유자가 한 번 로그인해 자격증명을 만들고, 에이전트에는 그 자격증명만 줍니다. 자격증명에는 권한·지갑·건당/하루 한도·만료가 정해져 있고 한 번만 보입니다. 서버는 해시만 저장하고 인증 서버에 보내지 않습니다.
+
+```powershell
+$env:DALLOPAY_SERVER = "https://<서버>"
+$env:DALLOPAY_CLIENT_ID = "<CLI 클라이언트 ID>"
+$cli = "github:Xx1132/dallopay-mcp#7ff1b53377f17f39de121b8536df45a57d22d697"
+$env:DALLOPAY_MERCHANT_API_KEY = "<달로페이 비즈니스 › 개발자 탭의 가맹점 API 키>"
+npx -y -p $cli dallopay-mcp-account merchant-set --asset base-sepolia-tusdt --success-url https://shop.example/paid --cancel-url https://shop.example/cancel
+Remove-Item Env:DALLOPAY_MERCHANT_API_KEY
+npx -y -p $cli dallopay-mcp-account agent-create --name "주문 봇" --permission invoices:create --permission balance:read --days 30
+```
+
+가맹점 키는 환경 변수로만 받고(명령줄 인자로는 받지 않음) 계정별로 봉인해 저장합니다. 화면과 API는 키를 다시 보여 주지 않습니다. `agent-create`의 `credential`(`dpa_…`)을 에이전트의 비밀 저장소에 넣습니다. 테스트넷에서 에이전트가 직접 보내게 하려면 `managed-wallet`으로 서버 관리 지갑을 만들고 `policy`를 정한 뒤 `--permission payments:send --wallet <id> --per-tx 1 --daily 3 --delegated`를 더합니다. 에이전트 한도는 지갑 한도 안의 하위 한도라, 여러 에이전트가 같은 지갑의 하루 한도를 함께 씁니다.
+
+**에이전트 설정**
+
+- Cursor·일반 HTTP 클라이언트: `{"mcpServers":{"dallopay":{"url":"https://<서버>/mcp","headers":{"Authorization":"Bearer ${env:DALLOPAY_AGENT_CREDENTIAL}"}}}}`
+- OpenAI Responses API (서버 쪽 코드가 환경 변수로 채움. JSON 안의 자리표시자는 자동으로 바뀌지 않습니다):
+  ```json
+  {"type": "mcp", "server_label": "dallopay", "server_url": "https://<서버>/mcp",
+   "headers": {"Authorization": "Bearer <DALLOPAY_AGENT_CREDENTIAL>"},
+   "allowed_tools": ["create_payment_link", "get_payment_receipt"], "require_approval": "never"}
+  ```
+- Python SDK: `streamablehttp_client(url, headers={"Authorization": "Bearer " + os.environ["DALLOPAY_AGENT_CREDENTIAL"]})`
+
+**첫 호출** — `create_payment_link {"asset":"base-sepolia-tusdt","amount":"12.5","external_reference":"order-2026-12-05-0001"}` → `{"checkout_url":"https://…","external_reference":"order-2026-12-05-0001","asset":"base-sepolia-tusdt","testnet":true,"amount_units":"12500000"}`. 같은 참조로 다시 부르면 같은 링크가 오고, 다른 금액이면 `IDEMPOTENCY_CONFLICT`입니다. 참조는 계정마다 따로라 다른 가맹점의 같은 주문 번호와 섞이지 않습니다. 가맹점 서버의 오류는 `MERCHANT_REJECTED`와 HTTP 상태·오류 코드만 전하고, 그쪽의 문장은 모델에게 넘기지 않습니다.
+
+위임 송금 에이전트의 미리보기 실제 응답(로컬 스테이징, 지갑 하루 5 · 에이전트 하루 3):
+
+```json
+{"asset":"base-sepolia-tusdt","sender":"0xb44B…DF50","recipient":"0xbE47…D132","amount":"0.5",
+ "dry_run":true,"status":"simulated","network":"Base Sepolia","chain_id":84532,"testnet":true,"token":"tUSDT",
+ "token_contract":"0xeabe91b8f305f4ebf01565d0c09350eaecb6df8a","amount_units":"500000",
+ "sender_wallet":{"wallet_id":"w_demo","kind":"managed","label":"demo managed"},
+ "network_fee":{"gas":"52269","max_fee_per_gas_wei":"2200000000","max_fee_eth":"0.0001149918"},
+ "approval_required":false,"policy_version":"w_demo:v2","daily_remaining":"3"}
+```
+
+허용 목록 밖이면 `RECIPIENT_DENIED`, 에이전트 한도를 넘으면 `AGENT_MAX_TX_AMOUNT_USD`, 같은 `idempotency_key`로 다시 보내면 같은 거래 해시가 돌아옵니다(두 번 보내지 않음).
+
+**끊는 법** — `npx -y -p $cli dallopay-mcp-account agent-revoke <agent_id>` → 그 자격증명의 다음 호출은 `401` `WWW-Authenticate: Bearer error="invalid_token"`입니다. 잠시 멈추기는 `agent-pause` / `agent-resume`.
+
+## 개인과 가맹점이 할 수 있는 것
+
+| | 개인(가맹점 아님) | 가맹점 |
+|---|---|---|
+| 지원 자산·잔액·영수증 읽기 | ✓ | ✓ |
+| 송금 미리보기 | ✓ 내 지갑을 연결하고 한도를 정한 뒤 | ✓ |
+| 송금 | 내 지갑이 결제마다 직접 서명 | 같음 + 테스트넷 위임 에이전트 |
+| 결제 링크 만들기 | — 가맹점 API 키가 필요 | ✓ 계정의 가맹점 키로 |
+| 에이전트 자격증명 | ✓ 읽기·미리보기·승인 요청용 | ✓ |
+
+## 툴
+
+| 툴 | 권한 | 부작용 |
+|---|---|---|
+| `get_supported_chains_and_tokens` | 연결만 되면 | 없음 |
+| `get_account` (호스팅) | 연결만 되면 | 없음 |
+| `get_balance` | `balance:read` | 없음 |
+| `send_payment` | 미리보기 `payments:simulate`, 실송금 `payments:send` | 미리보기: 없음 / 실송금: 승인 요청, 또는 위임 한도 안에서 전송 |
+| `get_payment_request` (호스팅) | `payments:simulate` | 없음 |
+| `get_payment_receipt` | `balance:read` | 없음 |
+| `create_payment_link` | `invoices:create` | 달로페이에 결제 의도 생성 |
+
+입력·출력·오류 코드·예시는 [docs/tools.md](docs/tools.md). 원래 다섯 툴의 이름과 입력은 v0.1과 같고, 호스팅에서만 선택 입력 `wallet_id`가 더해졌습니다.
+
+## 문서
+
+- [docs/design.md](docs/design.md) — 설계 결정, 발견한 문제와 고친 곳, 결제 상태 기계, 원장 마이그레이션
+- [docs/security.md](docs/security.md) — 신뢰 경계별 검토, 해결한 문제, 남은 위험
+- [docs/compatibility.md](docs/compatibility.md) — 클라이언트별 연결 방법과 검증 근거
+- [docs/operations.md](docs/operations.md) — 환경 변수, 스테이징 → 운영 전환, 롤백, 사고 대응
+
+## 개발
+
+```powershell
+npm ci --ignore-scripts                  # Windows: @foundry-rs/anvil의 postinstall이 cmd.exe에서 실패해서. 바이너리는 선택 의존성으로 받습니다
 npm run typecheck
-npm test
-npm pack
-npm publish --dry-run
+npm test                                 # 컴파일 + 41개 테스트 (로컬 Anvil 체인, 시험용 인증 서버)
+node scripts/smoke-pack.mjs              # npm pack → 깨끗한 설치 → stdio·HTTP·호스팅 프로세스
+node scripts/smoke-npx.mjs <커밋 SHA>     # 푸시된 커밋을 GitHub 고정 설치로 실행
+npm run staging                          # 내 PC의 시험 체인 + 시험 인증 서버 + 호스팅 서버
 ```
 
-`npm test`는 빌드 후 로컬 Anvil EVM과 최소 ERC-20 테스트 계약을 실행한다. 임시 키와 임시 SQLite 원장을 사용한다. 가맹점 요청은 로컬 HTTP 테스트 서버에서 검사한다. 검증 범위에는 두 전송 모드의 MCP 초기화, 다섯 툴, 실제 EVM 서명·채굴·영수증, 기본 dry run, 한도와 동시 요청, 재시도, 원격 인증이 포함된다. 테스트 바이너리는 Windows x64, Linux x64/arm64, macOS x64/arm64용 npm 선택 의존성으로 설치된다.
-
-npm 계정에서 `dallopay-mcp` 이름을 게시할 권한을 확보하고 인증한 뒤 소스 디렉터리에서 `npm publish --access public`을 실행한다. 공개한 버전은 `npx -y dallopay-mcp@0.1.0`으로 실행한다. 공개 전에는 위의 소스 직접 실행 또는 제공한 npm 패키지 파일을 사용한다. `npx`에 다른 배포자의 동명 패키지가 선택되지 않도록 최초 공개 주체와 버전을 확인한다.
-
-## 기존 코드와 연동 근거
-
-| 출처 | 공용 모듈에 반영한 부분 |
-|---|---|
-| [Concordium MCP](https://github.com/Xx1132/dallopay-concordium-agent/blob/011d99d/src/mcp.js) | `src/server.ts`의 툴 등록 및 성공·오류 응답, stdio 검증 방식 |
-| [HSK 고정소수점 처리](https://github.com/Xx1132/dallopay-hsk-agent/blob/5f82c3f/src/money.ts) | `src/money.ts`의 정수 단위 변환과 표시 함수 |
-| [Agentic Markets 정책](https://github.com/Xx1132/dallopay-agentic-markets/blob/23a2d8e/src/market.mjs) · [정산 원장](https://github.com/Xx1132/dallopay-agentic-markets/blob/23a2d8e/src/hedera.mjs) | `src/policy.ts`의 1회·일일·예약액 검사, `src/ledger.ts`의 제출 전 영속 기록과 동일 거래 재사용 |
-| [Celo 이체 증거](https://github.com/Xx1132/dallopay-celo-corridor-agent/blob/6695e2b/src/transferEvidence.ts) | `src/transfer-evidence.ts`의 정확한 Transfer 로그 대조 |
-| [DalloPay 가맹점 클라이언트](https://dallopay.com/client.js) | `src/merchant.ts`의 `POST /v1/payment-intents`, Bearer, 최소단위 금액, 멱등성 키, `checkoutUrl` |
-| [Solana Pay](https://github.com/Xx1132/dallopay-solana-pay/tree/3548317) | devnet 주문·reference 기반 검증 경로를 검토했다. 이 버전의 지원 자산은 위 EVM 표와 같다. |
-
-요청한 패키지명 `@modelcontextprotocol/sdk`의 npm latest인 **1.32.2**를 고정했다. SDK v2는 별도 패키지명으로 배포되며 이 서버의 호환 범위는 v1 SDK가 협상하는 프로토콜 버전이다. [MCP SDK 서버 문서](https://ts.sdk.modelcontextprotocol.io/server) · [SDK 버전 안내](https://github.com/modelcontextprotocol/typescript-sdk) · [Railway 볼륨](https://docs.railway.com/volumes/reference) · [OpenAI 원격 MCP](https://developers.openai.com/api/docs/guides/tools-connectors-mcp)
+`dist/`는 커밋되어 있고 CI가 소스와 같은지 확인합니다. GitHub 설치가 사용자 PC에서 빌드하지 않게 하려는 것입니다(빌드 스크립트가 있으면 npm이 devDependencies까지 설치하고, anvil의 postinstall이 Windows에서 실패합니다).

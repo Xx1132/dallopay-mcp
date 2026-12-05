@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json tsconfig.json ./
 RUN npm ci --ignore-scripts --no-audit
 COPY src ./src
-RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit
+RUN npm run compile && npm prune --omit=dev --ignore-scripts --no-audit
 
 FROM node:24-bookworm-slim
 WORKDIR /app
