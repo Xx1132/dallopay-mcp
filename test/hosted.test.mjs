@@ -455,6 +455,8 @@ test("hosted multi-account service", { timeout: 180000 }, async (t) => {
     state.c2 = c2;
     assert.equal((await ok(c1, "get_account")).agent_limits.delegated_sends, true);
     assert.equal((await call(c1, "send_payment", { asset: ASSET, recipient, amount: "2.5", dry_run: false, idempotency_key: randomUUID() })).body.code, "MAX_TX_AMOUNT_USD");
+    // The preview shows the lower of the wallet's and this agent's remaining daily budget.
+    assert.equal((await ok(c1, "send_payment", { asset: ASSET, recipient, amount: "1" })).daily_remaining, "3");
     // Wallet: 5/day, 1 already finalized. Two agents send 2 each at once: both fit.
     const start = await chain.nonce(state.A.managed.address);
     const both = await Promise.all([

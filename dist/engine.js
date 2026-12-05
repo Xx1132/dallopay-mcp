@@ -341,7 +341,16 @@ export class Payments {
             catch {
                 why = "The RPC could not estimate gas for this transfer right now.";
             }
+            // What this connection may still send today: the wallet's daily limit,
+            // and for an agent also its own sub-limit, whichever is lower.
             const used = this.ledger.usage("wallet", wallet.id);
+            let left = wallet.policy.daily - used.spent - used.reserved;
+            if (agent) {
+                const mine = this.ledger.usage("agent", agent.id);
+                const own = agent.daily - mine.spent - mine.reserved;
+                if (own < left)
+                    left = own;
+            }
             return {
                 asset,
                 sender: wallet.address,
@@ -360,7 +369,7 @@ export class Payments {
                 network_fee_unavailable: why,
                 approval_required: approval,
                 policy_version: wallet.policy.version,
-                daily_remaining: formatRaw(wallet.policy.daily - used.spent - used.reserved, 6),
+                daily_remaining: formatRaw(left > 0n ? left : 0n, 6),
             };
         }
         if (approval)
