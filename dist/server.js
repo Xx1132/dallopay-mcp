@@ -3,6 +3,7 @@ import { z } from "zod";
 import { assets, PaymentError } from "./config.js";
 import { operatorPrincipal } from "./principal.js";
 import { redact, log } from "./secrets.js";
+import { x402Terms, x402Prove } from "./x402.js";
 const asset = z.enum(Object.keys(assets));
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
 const amount = z
@@ -183,5 +184,29 @@ export function makeServer(pay, p = operatorPrincipal()) {
             outputSchema: out.receipt,
             annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
         }, (a) => reply(() => pay.receipt(a.asset, a.transaction_hash.toLowerCase(), p)));
+    const requestId = z
+        .string()
+        .regex(/^[a-f0-9]{32}$/)
+        .describe("The id at the end of a DalloPay payment link: https://dallopay.com/pay/<request_id>.");
+    if (can("balance:read"))
+        server.registerTool("get_x402_payment_terms", {
+            description: "Ask DalloPay what a payment request costs, over HTTP 402 (x402): network (CAIP-2), asset contract or mint, exact amount in base units, pay_to and the invoice_hash to quote back. Fails with a named code when the request cannot be paid (expired, paid, closed). Requires balance:read. No side effects." +
+                DATA_NOTE,
+            inputSchema: { request_id: requestId },
+            annotations: { readOnlyHint: true, openWorldHint: true },
+        }, (a) => reply(() => x402Terms(pay.config.origin, a.request_id)));
+    if (can("payments:simulate") || can("payments:send"))
+        server.registerTool("submit_x402_payment_proof", {
+            description: "After your own wallet sent the transfer on-chain, report its transaction hash to DalloPay. DalloPay reads the network itself and answers paid (with a settlement receipt and its audit entry), confirming (retry after retry_after_seconds with the same arguments) or rejected with a code: duplicate_signature, amount_mismatch, recipient_mismatch, memo_hash_mismatch, already_paid, ... Requires payments:simulate or payments:send. Nothing is signed or sent here. Side effect: DalloPay records the reported payment attempt." +
+                DATA_NOTE,
+            inputSchema: {
+                request_id: requestId,
+                network: z.string().regex(/^[a-z0-9]{3,8}:[A-Za-z0-9]{1,64}$/).describe("The network from get_x402_payment_terms."),
+                transaction: z.string().regex(/^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{64,88}$/),
+                invoice_hash: z.string().regex(/^[0-9a-f]{64}$/),
+                pay_to: z.string().max(128).optional(),
+            },
+            annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        }, (a) => reply(() => x402Prove(pay.config.origin, a.request_id, a)));
     return server;
 }
