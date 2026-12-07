@@ -10,7 +10,15 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import solc from "solc";
-import { encodeAbiParameters, keccak256, toHex } from "viem";
+import { Attribution } from "ox/erc8021";
+import {
+  encodeAbiParameters,
+  encodeFunctionData,
+  erc20Abi,
+  keccak256,
+  parseTransaction,
+  toHex,
+} from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -35,8 +43,7 @@ const names = [
   "get_supported_chains_and_tokens",
   "send_payment",
 ];
-const asset = "base-sepolia-tusdt";
-const contract = assets[asset].contract;
+const builderCode = "bc_khfhbxfb";
 const fixture = `pragma solidity ^0.8.20;
 contract USD {
  mapping(address => uint) public balanceOf;
@@ -61,8 +68,8 @@ function runtimeBytecode() {
   );
   return "0x" + output.contracts["Test.sol"].USD.evm.deployedBytecode.object;
 }
-test(
-  "MCP end-to-end on a local EVM and merchant HTTP fixture",
+const testNetwork = (asset, { chainId, contract, rpc: rpcVariable }) => test(
+  `MCP end-to-end on a local EVM for ${asset} (chain ${chainId})`,
   { timeout: 60000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "dallo-evm-"));
@@ -87,7 +94,7 @@ test(
         "--port",
         String(port),
         "--chain-id",
-        "84532",
+        String(chainId),
         "--accounts",
         "0",
         "--slots-in-an-epoch",
@@ -160,7 +167,9 @@ test(
     merchantOrigin = "http://127.0.0.1:" + (await listen(merchant));
     const env = {
       LEDGER_PATH: join(dir, "payments.sqlite"),
-      BASE_SEPOLIA_RPC_URL: url,
+      [rpcVariable]: url,
+      MERCHANT_ASSET: asset,
+      NEXT_PUBLIC_BASE_BUILDER_CODE: builderCode,
       PRIVATE_KEY: privateKey,
       ALLOWED_RECIPIENTS: recipient,
       ENABLE_LIVE_SEND: "true",
@@ -264,17 +273,31 @@ test(
         },
       );
       const args = { asset, recipient, amount: "3.125001" };
+      const transferData = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: "transfer",
+        args: [recipient, 3_125_001n],
+      });
+      const expectedInput =
+        transferData + Attribution.toDataSuffix({ codes: [builderCode] }).slice(2);
       await t.test(
         "default dry_run executes eth_call, preserves nonce and balance",
-        async () => {
+        async (t) => {
           const before = await rpc("eth_getTransactionCount", [
             sender,
             "latest",
           ]);
+          const fetchSpy = t.mock.method(globalThis, "fetch");
           assert.equal(
-            (await call(local, "send_payment", args)).status,
+            (await call(remote, "send_payment", args)).status,
             "simulated",
           );
+          const simulatedInputs = fetchSpy.mock.calls
+            .filter(({ arguments: [target] }) => String(target) === new URL(url).href)
+            .map(({ arguments: [, init] }) => JSON.parse(init.body))
+            .filter(({ method }) => method === "eth_call")
+            .map(({ params }) => params[0].data);
+          assert.deepEqual(simulatedInputs, [expectedInput]);
           assert.equal(
             await rpc("eth_getTransactionCount", [sender, "latest"]),
             before,
@@ -296,6 +319,16 @@ test(
           const sent = await call(remote, "send_payment", full);
           assert.equal(sent.status, "submitted");
           assert.deepEqual(await call(local, "send_payment", full), sent);
+          const tx = await rpc("eth_getTransactionByHash", [sent.transaction_hash]);
+          assert.equal(Number(tx.chainId), chainId);
+          assert.equal(tx.to.toLowerCase(), contract.toLowerCase());
+          assert.equal(tx.input, expectedInput);
+          assert.equal(tx.input.slice(-32), "8021".repeat(8));
+          assert.deepEqual(Attribution.fromData(tx.input).codes, [builderCode]);
+          const terms = JSON.stringify([asset, sender, recipient, "3125001"]);
+          const saved = pay.ledger.find(full.idempotency_key, terms);
+          assert.equal(parseTransaction(saved.raw).data, tx.input);
+          assert.equal(keccak256(saved.raw), sent.transaction_hash);
           assert.equal(
             (await call(local, "get_balance", { asset, address: recipient }))
               .amount,
@@ -339,3 +372,4 @@ test(
     }
   },
 );
+for (const [asset, network] of Object.entries(assets)) testNetwork(asset, network);

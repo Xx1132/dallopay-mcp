@@ -4,12 +4,25 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { Attribution } from "ox/erc8021";
 import { keccak256 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { loadConfig } from "../dist/config.js";
 import { Payments } from "../dist/engine.js";
 import { Ledger } from "../dist/ledger.js";
 import { httpApp } from "../dist/http-app.js";
+
+test("builder code defaults to DalloPay and supports an explicit environment override", () => {
+  for (const [env, expected] of [
+    [{}, "bc_khfhbxfb"],
+    [{ NEXT_PUBLIC_BASE_BUILDER_CODE: "" }, "bc_khfhbxfb"],
+    [{ NEXT_PUBLIC_BASE_BUILDER_CODE: "bc_test8021" }, "bc_test8021"],
+  ]) {
+    const suffix = loadConfig(env).dataSuffix;
+    assert.equal(suffix.slice(-32), "8021".repeat(8));
+    assert.deepEqual(Attribution.fromData(suffix).codes, [expected]);
+  }
+});
 
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "dallo-policy-"));
