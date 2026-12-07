@@ -1,4 +1,5 @@
 import {
+  concatHex,
   createPublicClient,
   createWalletClient,
   defineChain,
@@ -48,6 +49,8 @@ export function transfers(logs: Log[], contract: Address) {
 }
 export function connectChain(config: Config, id: AssetId) {
   const asset = assets[id];
+  const dataSuffix =
+    asset.chainId === 8453 || asset.chainId === 84532 ? config.dataSuffix : undefined;
   const url = config.rpc.get(id);
   if (!url)
     return deny("RPC_NOT_CONFIGURED", "No RPC is configured for this asset.");
@@ -75,6 +78,7 @@ export function connectChain(config: Config, id: AssetId) {
     async simulate(from: Address, to: Address, amount: bigint) {
       const { result } = await client.simulateContract({
         account: from,
+        dataSuffix,
         address: asset.contract,
         abi: erc20Abi,
         functionName: "transfer",
@@ -93,6 +97,7 @@ export function connectChain(config: Config, id: AssetId) {
         chain,
         transport,
         account: config.account,
+        dataSuffix,
       });
       const data = encodeFunctionData({
         abi: erc20Abi,
@@ -101,7 +106,8 @@ export function connectChain(config: Config, id: AssetId) {
       });
       const request = await wallet.prepareTransactionRequest({
         to: asset.contract,
-        data,
+        // prepareTransactionRequest/signTransaction do not append the client default.
+        data: dataSuffix ? concatHex([data, dataSuffix]) : data,
         value: 0n,
       });
       const raw = await wallet.signTransaction(request);

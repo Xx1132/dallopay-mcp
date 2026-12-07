@@ -3,6 +3,7 @@ import { join, isAbsolute } from "node:path";
 import { getAddress, zeroAddress, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { scaleUsd } from "./money.js";
+import { baseDataSuffix } from "./attribution.js";
 
 export class PaymentError extends Error {
   constructor(
@@ -117,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     deny("CONFIG", "Invalid MERCHANT_ASSET.");
   return {
     account,
+    dataSuffix: baseDataSuffix(env),
     wallet,
     allow,
     live,

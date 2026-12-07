@@ -1,4 +1,4 @@
-import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, encodeFunctionData, decodeEventLog, keccak256, TransactionNotFoundError, TransactionReceiptNotFoundError, } from "viem";
+import { concatHex, createPublicClient, createWalletClient, defineChain, http, erc20Abi, encodeFunctionData, decodeEventLog, keccak256, TransactionNotFoundError, TransactionReceiptNotFoundError, } from "viem";
 import { assets, deny } from "./config.js";
 import { hasTransfer } from "./transfer-evidence.js";
 import { formatRaw } from "./money.js";
@@ -32,6 +32,7 @@ export function transfers(logs, contract) {
 }
 export function connectChain(config, id) {
     const asset = assets[id];
+    const dataSuffix = asset.chainId === 8453 || asset.chainId === 84532 ? config.dataSuffix : undefined;
     const url = config.rpc.get(id);
     if (!url)
         return deny("RPC_NOT_CONFIGURED", "No RPC is configured for this asset.");
@@ -59,6 +60,7 @@ export function connectChain(config, id) {
         async simulate(from, to, amount) {
             const { result } = await client.simulateContract({
                 account: from,
+                dataSuffix,
                 address: asset.contract,
                 abi: erc20Abi,
                 functionName: "transfer",
@@ -74,6 +76,7 @@ export function connectChain(config, id) {
                 chain,
                 transport,
                 account: config.account,
+                dataSuffix,
             });
             const data = encodeFunctionData({
                 abi: erc20Abi,
@@ -82,7 +85,8 @@ export function connectChain(config, id) {
             });
             const request = await wallet.prepareTransactionRequest({
                 to: asset.contract,
-                data,
+                // prepareTransactionRequest/signTransaction do not append the client default.
+                data: dataSuffix ? concatHex([data, dataSuffix]) : data,
                 value: 0n,
             });
             const raw = await wallet.signTransaction(request);
