@@ -33,7 +33,9 @@ const names = [
   "get_balance",
   "get_payment_receipt",
   "get_supported_chains_and_tokens",
+  "get_x402_payment_terms",
   "send_payment",
+  "submit_x402_payment_proof",
 ];
 const asset = "base-sepolia-tusdt";
 const contract = assets[asset].contract;
