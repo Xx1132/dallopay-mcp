@@ -19,7 +19,6 @@ export type X402Terms = {
   invoice_hash: string;
   symbol: string;
   decimals: number;
-  asset_id: string;
   max_timeout_seconds: number;
   settlement: string;
   page: string | null;
@@ -55,15 +54,18 @@ async function call(origin: string, requestId: string, proof?: unknown) {
   }
 }
 
+// The shape of DalloPay's answer (integrations/discovery.mjs x402Answer): the standard x402 v2 `accepts[0]`, and
+// DalloPay's own facts under `extensions.dallopay` (symbol, decimals, link, and with proofs on the invoice hash).
 function termsOf(body: any, requestId: string): X402Terms | null {
   const a = Array.isArray(body?.accepts) ? body.accepts[0] : null;
-  const extra = a?.extra ?? {};
+  const ext = body?.extensions?.dallopay ?? {};
+  const resource = text(body?.resource?.url, 300);
   if (
     !a ||
     a.scheme !== "exact" ||
-    extra.invoiceId !== requestId ||
+    !resource?.endsWith("/api/x402/pay/" + requestId) ||
     !/^[1-9][0-9]{0,40}$/.test(String(a.amount)) ||
-    !HEX64.test(String(extra.invoiceHash)) ||
+    !HEX64.test(String(ext.invoiceHash)) ||
     !text(a.network, 80) ||
     !text(a.asset, 100) ||
     !text(a.payTo, 128)
@@ -75,18 +77,19 @@ function termsOf(body: any, requestId: string): X402Terms | null {
     asset: a.asset,
     amount_units: String(a.amount),
     pay_to: a.payTo,
-    invoice_hash: extra.invoiceHash,
-    symbol: text(extra.name, 20) ?? "",
-    decimals: Number.isSafeInteger(extra.decimals) ? extra.decimals : 0,
-    asset_id: text(extra.assetId, 60) ?? "",
+    invoice_hash: ext.invoiceHash,
+    symbol: text(ext.symbol, 20) ?? "",
+    decimals: Number.isSafeInteger(ext.decimals) ? ext.decimals : 0,
     max_timeout_seconds: Number.isSafeInteger(a.maxTimeoutSeconds) ? a.maxTimeoutSeconds : 0,
-    settlement: text(extra.settlement, 40) ?? "",
-    page: text(body?.resource?.page, 300),
+    settlement: text(ext.settlement, 40) ?? "",
+    page: text(ext.link, 300),
   };
 }
 
+// A refusal is either a bare code ("amount_mismatch") or DalloPay's API error ({code, reason}): the reason is the more precise.
 const codeOf = (body: any) => {
-  const c = body?.error;
+  const e = body?.error;
+  const c = typeof e === "string" ? e : typeof e?.reason === "string" ? e.reason : e?.code;
   return typeof c === "string" && CODE.test(c) ? c : undefined;
 };
 
@@ -99,7 +102,7 @@ export async function x402Terms(origin: string, requestId: string) {
   } catch {}
   if (r.status === 402) {
     const terms = termsOf(body, requestId) ?? termsOf(b64json(r.headers.get("payment-required")), requestId);
-    if (!terms) return deny("DALLOPAY_BAD_TERMS", "DalloPay's 402 answer did not carry usable terms.");
+    if (!terms) return deny("DALLOPAY_BAD_TERMS", "DalloPay's 402 answer did not carry usable terms (proofs may be off for this link).");
     return { status: "payment_required" as const, terms };
   }
   return deny(
