@@ -106,6 +106,8 @@ OpenAI Responses API에는 아래 항목을 요청의 `tools` 배열에 넣는�
 | `create_payment_link` | `asset`, `amount`, `external_reference` | 달로페이 가맹점 API가 발급한 `checkout_url` |
 | `send_payment` | `asset`, `recipient`, `amount`, 선택적 `dry_run`, 실송금 시 `idempotency_key` | 시뮬레이션 결과 또는 서명된 거래 해시와 제출 상태 |
 | `get_payment_receipt` | `asset`, `transaction_hash` | 발견 상태, 확정 여부, 블록, 해당 토큰의 송신·수신자와 이체액 |
+| `get_x402_payment_terms` | `request_id`(달로페이 결제 요청 `/pay/` 뒤의 32자) | 달로페이 HTTP 402(x402) 응답의 조건: 네트워크(CAIP-2), 토큰, 최소 단위 금액, `pay_to`, `invoice_hash`. 부수 효과 없음 |
+| `submit_x402_payment_proof` | `request_id`, `network`, `transaction`, `invoice_hash`, 선택적 `pay_to` | 지갑이 이미 보낸 거래의 해시를 달로페이에 알린다. 달로페이가 네트워크를 직접 읽어 `paid`(정산 영수증과 감사 항목) · `confirming` · `rejected`(이름 있는 코드)로 답한다. 서명·송금은 하지 않고, 달로페이에 결제 시도가 기록된다 |
 
 금액은 `"1.25"`처럼 문자열로 보내며 최대 소수점 여섯 자리까지 받는다. 두 종류의 요청 키는 첫 글자가 영숫자이고 전체 길이 16~64자인 영숫자·하이픈·밑줄 문자열이다. 새 주문마다 UUID 하나를 생성해 보관하고, 재시도에는 같은 키를 쓴다.
 
