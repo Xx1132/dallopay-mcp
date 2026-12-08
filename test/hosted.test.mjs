@@ -283,7 +283,7 @@ test("hosted multi-account service", { timeout: 180000 }, async (t) => {
     await c2.connect(new StreamableHTTPClientTransport(new URL(resource), { authProvider: provider }));
     defer(() => c2.close());
     const names = (await c2.listTools()).tools.map((x) => x.name).sort();
-    assert.deepEqual(names, ["get_account", "get_balance", "get_payment_receipt", "get_payment_request", "get_supported_chains_and_tokens", "send_payment"]);
+    assert.deepEqual(names, ["get_account", "get_balance", "get_payment_receipt", "get_payment_request", "get_supported_chains_and_tokens", "get_x402_payment_terms", "send_payment", "submit_x402_payment_proof"]);
     const acct = await ok(c2, "get_account");
     assert.deepEqual(acct.permissions, ["balance:read", "payments:simulate"]);
     // The narrower token is refused a live send with a step-up challenge, not a tool error.
@@ -603,7 +603,7 @@ test("hosted multi-account service", { timeout: 180000 }, async (t) => {
     assert.equal((await rpc(legacyKey, list)).status, 401, "old key refused on /mcp");
     const l = await client(legacyKey, "/mcp/legacy");
     const names = (await l.listTools()).tools.map((x) => x.name).sort();
-    assert.deepEqual(names, ["create_payment_link", "get_balance", "get_payment_receipt", "get_supported_chains_and_tokens", "send_payment"]);
+    assert.deepEqual(names, ["create_payment_link", "get_balance", "get_payment_receipt", "get_supported_chains_and_tokens", "get_x402_payment_terms", "send_payment", "submit_x402_payment_proof"]);
     assert.equal((await ok(l, "get_balance", { asset: ASSET })).address, operator);
     const r = await ok(l, "get_payment_receipt", { asset: ASSET, transaction_hash: state.aHash });
     assert.equal(r.payment, undefined, "operator cannot see A's payment record");
